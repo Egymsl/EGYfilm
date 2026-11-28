@@ -247,19 +247,6 @@
   db.collection("movies").onSnapshot((snapshot) => {
     rawData = [];
     snapshot.forEach((doc) => rawData.push({ id: doc.id, ...doc.data() }));
-    
-    if (!rawData.some(item => item.title && (item.title.includes('Toy Story 5') || item.title.includes('توستوري')))) {
-      rawData.push({
-        id: 'toy-story-5-arabic',
-        title: 'توستوري 5 (Toy Story 5)',
-        poster: 'https://m.media-amazon.com/images/M/MV5BZmM0NGYwYTItNDcxMS00MjI3LWE3NWQtMGNlNWMzNDFhMGViXkEyXkFqcGdeQXVyMTkxNjUyNQ@@._V1_SX300.jpg',
-        type: 'movie',
-        category: 'movie_ar',
-        lang: 'ar',
-        videoUrl: 'https://rap7c5roebejl0.streamruby.net/hls2/03/00491/hrf9fnfrd26n_,l,n,h,o,.urlset/master.m3u8?t=8rWEnHRXtP1aRgv4js168KNX3icerGbYQMZ3FhiwaGs&s=1792871868&e=32400&v=1914047823&i=0.3&sp=0'
-      });
-    }
-
     applyFilters();
   });
 
@@ -301,18 +288,36 @@
     let filtered = rawData;
     if (currentCategory !== 'all') {
       filtered = filtered.filter(x => {
-        const catStr = (x.category || '').toLowerCase();
-        const typeStr = (x.type || '').toLowerCase();
+        const catStr = (x.category || '').toLowerCase().trim();
+        const typeStr = (x.type || '').toLowerCase().trim();
         const titleStr = (x.title || '').toLowerCase();
-        const langStr = (x.lang || '').toLowerCase();
+        const langStr = (x.lang || '').toLowerCase().trim();
 
-        const isArabic = langStr === 'ar' || catStr.includes('ar') || catStr.includes('arabic') || catStr.includes('عربي');
-        const isEnglish = langStr === 'en' || catStr.includes('en') || catStr.includes('english') || catStr.includes('foreign') || catStr.includes('أجنبي') || /[a-z]/i.test(titleStr);
+        const hasExplicitAr = langStr === 'ar' || catStr.endsWith('_ar') || catStr.includes('arabic') || catStr.includes('عربي');
+        const hasExplicitEn = langStr === 'en' || catStr.endsWith('_en') || catStr.includes('english') || catStr.includes('foreign') || catStr.includes('أجنبي');
 
-        if (currentCategory === 'movie_ar') return (typeStr === 'movie' || catStr.includes('movie')) && isArabic;
-        if (currentCategory === 'movie_en') return (typeStr === 'movie' || catStr.includes('movie')) && isEnglish;
-        if (currentCategory === 'series_ar') return (typeStr === 'series' || catStr.includes('series')) && isArabic;
-        if (currentCategory === 'series_en') return (typeStr === 'series' || catStr.includes('series')) && isEnglish;
+        let isArabic = false;
+        let isEnglish = false;
+
+        if (hasExplicitAr && !hasExplicitEn) {
+          isArabic = true;
+        } else if (hasExplicitEn && !hasExplicitAr) {
+          isEnglish = true;
+        } else if (hasExplicitAr && hasExplicitEn) {
+          isArabic = catStr.includes('ar') || langStr === 'ar';
+          isEnglish = catStr.includes('en') || langStr === 'en';
+        } else {
+          isArabic = /[\u0600-\u06FF]/.test(titleStr) && !/[a-z]/i.test(titleStr);
+          isEnglish = /[a-z]/i.test(titleStr) && !/[\u0600-\u06FF]/.test(titleStr);
+        }
+
+        const isMovie = typeStr === 'movie' || catStr.includes('movie');
+        const isSeries = typeStr === 'series' || catStr.includes('series');
+
+        if (currentCategory === 'movie_ar') return isMovie && isArabic;
+        if (currentCategory === 'movie_en') return isMovie && isEnglish;
+        if (currentCategory === 'series_ar') return isSeries && isArabic;
+        if (currentCategory === 'series_en') return isSeries && isEnglish;
 
         return typeStr === currentCategory || catStr === currentCategory;
       });
@@ -390,12 +395,11 @@
       }
     }
 
-    // التعامل الذكي مع روابط الـ .m3u8 المباشرة لمنع الشاشة السوداء وتشغيلها عبر Hls.js
     if (url.includes('.m3u8') || url.includes('.ts')) {
       container.innerHTML = `
         <div class="drive-shield"></div>
         <div class="video-watermark">EGY<span>MSL</span></div>
-        <video id="hlsVideo" poster="${posterUrl || ''}" controls autoplay playsinline style="width:100%; height:100%; object-fit:contain; background:#000;"></video>
+        <video id="hlsVideo" poster="${posterUrl || ''}" controls autoplay playsinline webkit-playsinline style="width:100%; height:100%; object-fit:contain; background:#000;"></video>
       `;
       const video = document.getElementById('hlsVideo');
       if (Hls.isSupported()) {
@@ -418,7 +422,7 @@
       container.innerHTML = `
         <div class="drive-shield"></div>
         <div class="video-watermark">EGY<span>MSL</span></div>
-        <video id="mp4Video" poster="${posterUrl || ''}" src="${url}" controls autoplay playsinline style="width:100%; height:100%; object-fit:contain; background:#000;"></video>
+        <video id="mp4Video" poster="${posterUrl || ''}" src="${url}" controls autoplay playsinline webkit-playsinline style="width:100%; height:100%; object-fit:contain; background:#000;"></video>
       `;
       return;
     }
@@ -449,6 +453,13 @@
     const iframe = document.getElementById('activeVideoFrame');
     const video = document.getElementById('hlsVideo') || document.getElementById('mp4Video');
 
+    if (video && video.webkitEnterFullscreen) {
+      try {
+        video.webkitEnterFullscreen();
+        return;
+      } catch (e) {}
+    }
+
     const target = container.requestFullscreen ? container : (container.webkitRequestFullscreen ? container : iframe);
 
     if (target && target.requestFullscreen) {
@@ -457,8 +468,6 @@
       });
     } else if (target && target.webkitRequestFullscreen) {
       target.webkitRequestFullscreen();
-    } else if (video && video.webkitEnterFullscreen) {
-      video.webkitEnterFullscreen();
     }
   }
 
